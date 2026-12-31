@@ -1,0 +1,19 @@
+
+# Ignore all files
+*
+
+# Repository files
+!/.gitignore
+!/.gitattributes
+!/README.md
+
+# Game source code
+!/Assets/
+!/Assets/Script/
+!/Assets/Script/**/
+!/Assets/Script/**/*.cs
+
+# Editor tools
+!/Assets/Editor/
+!/Assets/Editor/**/
+!/Assets/Editor/**/*.cs

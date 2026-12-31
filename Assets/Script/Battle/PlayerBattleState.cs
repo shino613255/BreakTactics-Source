@@ -1,0 +1,160 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+public sealed class PlayerBattleState
+{
+    private const float InsightMpCostRate = 0.8f;
+    private const float MartialArtDamageMultiplier = 1.15f;
+    private const float DefensiveStanceDamageMultiplier = 0.85f;
+
+    private readonly HashSet<PartType> learnedTechniques = new HashSet<PartType>();
+    private int playerTurn;
+    private int aimGrantedTurn;
+    // 補助スキル由来の効果量。付与時にスキルデータから受け取る。
+    private float aimAccuracyBonus;
+    private float aimPartDamageMultiplier = 1f;
+    private float empoweredAttackMultiplier = 1f;
+    private float frenzyDamageMultiplier = 1f;
+
+    public int TechniqueCount => learnedTechniques.Count;
+
+    public bool HasInsight => learnedTechniques.Contains(PartType.Face);
+
+    public bool HasMartialArt => learnedTechniques.Contains(PartType.Hand);
+
+    public bool HasDefensiveStance => learnedTechniques.Contains(PartType.Leg);
+
+    public float GuardReduction { get; private set; }
+
+    public bool IsAiming { get; private set; }
+
+    public int EmpoweredAttacks { get; private set; }
+
+    public int FrenzyTurnsLeft { get; private set; }
+
+    public bool IsFrenzied => FrenzyTurnsLeft > 0;
+
+    public void Reset()
+    {
+        learnedTechniques.Clear();
+        playerTurn = 0;
+        GuardReduction = 0f;
+        IsAiming = false;
+        EmpoweredAttacks = 0;
+        FrenzyTurnsLeft = 0;
+        aimAccuracyBonus = 0f;
+        aimPartDamageMultiplier = 1f;
+        empoweredAttackMultiplier = 1f;
+        frenzyDamageMultiplier = 1f;
+    }
+
+    // 戦技を習得するのは戦士のみ（WarriorClassAction から呼び出す）。
+    public bool LearnTechnique(BodyPart part)
+    {
+        // 左右の手は同一の戦技として扱い、部位の種類で重複を防ぐ。
+        return part != null && part.IsBroken && part.partType != PartType.Belly &&
+            learnedTechniques.Add(part.partType);
+    }
+
+    public int GetMpCost(int baseCost)
+    {
+        if (baseCost <= 0)
+        {
+            return 0;
+        }
+
+        return HasInsight ? Mathf.Max(1, Mathf.CeilToInt(baseCost * InsightMpCostRate)) : baseCost;
+    }
+
+    public void BeginPlayerTurn() => playerTurn++;
+
+    public void EndPlayerTurn()
+    {
+        // 使用したターンの追加行動でも有効にするため、狙いは次のプレイヤーターン終了まで保持する。
+        if (IsAiming && playerTurn > aimGrantedTurn)
+        {
+            IsAiming = false;
+        }
+    }
+
+    public void EndEnemyAction()
+    {
+        GuardReduction = 0f;
+        if (FrenzyTurnsLeft > 0)
+        {
+            FrenzyTurnsLeft--;
+        }
+    }
+
+    // 堅守と守りの一閃が重なった場合は、軽減率の高い方を適用する。
+    public void GrantGuard(float reduction) => GuardReduction = Mathf.Max(GuardReduction, reduction);
+
+    public void GrantAim(float accuracyBonus, float partDamageMultiplier)
+    {
+        IsAiming = true;
+        aimGrantedTurn = playerTurn;
+        aimAccuracyBonus = accuracyBonus;
+        aimPartDamageMultiplier = partDamageMultiplier;
+    }
+
+    // 次の物理攻撃 count 回のダメージを multiplier 倍にする。再使用時は回数を加算せず上書きする。
+    public void GrantEmpoweredAttacks(int count, float multiplier)
+    {
+        EmpoweredAttacks = count;
+        empoweredAttackMultiplier = multiplier;
+    }
+
+    // turns は使用したターンを含むターン数。敵の行動終了ごとに1減らす。
+    // 効果中の再使用時は、残りターンを加算せず turns に戻す。
+    public void GrantFrenzy(int turns, float damageMultiplier)
+    {
+        FrenzyTurnsLeft = turns;
+        frenzyDamageMultiplier = damageMultiplier;
+    }
+
+    public float ConsumeAttackEffects(SkillData skill, out float accuracyBonus, out float partMultiplier)
+    {
+        accuracyBonus = IsAiming ? aimAccuracyBonus : 0f;
+        partMultiplier = IsAiming ? aimPartDamageMultiplier : 1f;
+        IsAiming = false;
+        bool physical = skill == null || skill.skillType == SkillType.Physical;
+        float multiplier = physical && HasMartialArt ? MartialArtDamageMultiplier : 1f;
+        if (physical && EmpoweredAttacks > 0)
+        {
+            multiplier *= empoweredAttackMultiplier;
+            EmpoweredAttacks--;
+        }
+
+        // 覚えた技の数だけ威力が上がるスキル（戦巧斬など）。
+        if (skill != null && skill.bonusPerTechnique > 0f)
+        {
+            multiplier *= 1f + skill.bonusPerTechnique * TechniqueCount;
+        }
+
+        // 攻撃と同時に自分にガードをかけるスキル（守りの一閃など）。
+        if (skill != null && skill.guardOnAttack > 0f)
+        {
+            GrantGuard(skill.guardOnAttack);
+        }
+
+        // 狂化の倍率は物理・魔法を問わず、通常攻撃とスキル攻撃に適用する。
+        if (IsFrenzied)
+        {
+            multiplier *= frenzyDamageMultiplier;
+        }
+
+        return multiplier;
+    }
+
+    public int ReduceDirectDamage(int damage)
+    {
+        float multiplier = (HasDefensiveStance ? DefensiveStanceDamageMultiplier : 1f) * (1f - GuardReduction);
+        // 狂化中は敵からの直接ダメージにも倍率を適用する。毒・反射・自傷は対象外。
+        if (IsFrenzied)
+        {
+            multiplier *= frenzyDamageMultiplier;
+        }
+
+        return Mathf.Max(1, Mathf.RoundToInt(damage * multiplier));
+    }
+}

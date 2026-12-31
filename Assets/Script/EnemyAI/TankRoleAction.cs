@@ -1,0 +1,60 @@
+﻿using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+public class TankRoleAction : IEnemyRoleAction
+{
+    public SkillData ChooseSkill(
+        EnemyManager enemy,
+        List<SkillData> pool,
+        PlayerManager player
+    )
+    {
+        return ChooseSkill(enemy, pool, true);
+    }
+
+    public SkillData ChooseSkill(EnemyManager enemy, List<SkillData> pool, bool allowCounter)
+    {
+        SkillData defenseSkill =
+            pool.Find(s => s.GrantsBuff(BuffType.DefenseUp));
+
+        SkillData magicDefenseSkill =
+            pool.Find(s => s.GrantsBuff(BuffType.MagicDefenseUp));
+
+        SkillData healSkill =
+            pool.Find(s =>
+                s.skillType == SkillType.Heal
+            );
+
+        // 通常タンクの防御バフ選択は魔法防御に限定する。
+
+        if (
+            !enemy.IsMagicDefenseBuffed &&
+            magicDefenseSkill != null
+        )
+        {
+            return magicDefenseSkill;
+        }
+
+        float hpRate =
+            (float)enemy.hp / enemy.maxHp;
+
+        if (
+            hpRate <= 0.3f &&
+            healSkill != null &&
+            Random.value <= 0.5f
+        )
+        {
+            return healSkill;
+        }
+
+        return allowCounter ? ChooseCounterSkill(enemy, pool) : null;
+    }
+
+    public static SkillData ChooseCounterSkill(EnemyManager enemy, List<SkillData> pool)
+    {
+        return enemy.CanActivateCounter
+            ? pool.Find(skill => skill.skillType == SkillType.Counter)
+            : null;
+    }
+}
